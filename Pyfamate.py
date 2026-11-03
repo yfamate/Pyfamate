@@ -31182,16 +31182,21 @@ def _gp_dev_contact_core(board: "ShogiBoard") -> tuple:
                 contact += 1
     return dev, contact
 
+_GP_INT_Q = 1 << 24
+
 def _game_phase_state_counts_core(board: "ShogiBoard") -> tuple:
+
+    _q = _GP_INT_Q
     _HAND_IDX = {"P": 0, "L": 1, "N": 2, "S": 3, "G": 4, "B": 5, "R": 6}
-    whand = 0.0
+    whand_q = 0
     for hand in (board.sente_hand, board.gote_hand):
         for pc, cnt in hand.items():
-            whand += cnt * _gp_hand_vals[_HAND_IDX[pc.upper()]]
+            whand_q += cnt * round(_gp_hand_vals[_HAND_IDX[pc.upper()]] * _q)
+    whand = whand_q / _q
     _CAMP_IDX = {"P": 0, "L": 1, "N": 2, "S": 3, "G": 4, "B": 5, "R": 6,
                  "+P": 7, "+L": 8, "+N": 9, "+S": 10, "+B": 11, "+R": 12}
     promoted = 0
-    wcamp = 0.0
+    wcamp_q = 0
     king_positions = {}
     cells = []
     for (c, r), pc in board.board.items():
@@ -31208,7 +31213,8 @@ def _game_phase_state_counts_core(board: "ShogiBoard") -> tuple:
         cells.append((c, r, is_sente))
         if (is_sente and r <= 3) or ((not is_sente) and r >= 7):
             _t = ("+" if pc.startswith("+") else "") + base.upper()
-            wcamp += _gp_camp_vals[_CAMP_IDX[_t]]
+            wcamp_q += round(_gp_camp_vals[_CAMP_IDX[_t]] * _q)
+    wcamp = wcamp_q / _q
     ally_ring1 = 0
     for side, is_ally_sente in [("b", True), ("w", False)]:
         kp = king_positions.get(side)
