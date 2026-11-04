@@ -10269,6 +10269,8 @@ def _parse_go_clock_base(go_line, our_side_ply=None, cfg=None):
         if remaining_ms > 0 and inc_ms > 0:
             _crisis_scale = min(1.0, 0.5 + 0.5 * (remaining_ms / (2.0 * inc_ms)))
             _inc_floor = int(_inc_floor * _crisis_scale)
+        if inc_ms > 0:
+            _inc_floor = max(1, _inc_floor)
         floor_ms = max(floor_ms, _inc_floor)
 
     if remaining_ms == 0 and floor_ms == 0:
@@ -10277,7 +10279,8 @@ def _parse_go_clock_base(go_line, our_side_ply=None, cfg=None):
             floor_ms = mt_val
 
     if _move_overhead_ms > 0 and floor_ms > 0:
-        floor_ms = max(int(floor_ms * 0.05), floor_ms - _move_overhead_ms)
+
+        floor_ms = max(1, int(floor_ms * 0.05), floor_ms - _move_overhead_ms)
 
     patched_line = go_line
     if byo_m:
@@ -10294,7 +10297,8 @@ def _parse_go_clock_base(go_line, our_side_ply=None, cfg=None):
                     _flog(f"_parse_go_clock: wtime 0 -> 1 (byoyomi補完, our_side_ply={our_side_ply})")
 
         if byoyomi_val > 0 and _move_overhead_ms > 0:
-            _byo_safe = max(100, byoyomi_val - _move_overhead_ms)
+
+            _byo_safe = min(byoyomi_val, max(100, byoyomi_val - _move_overhead_ms))
             if _byo_safe != byoyomi_val:
                 patched_line = re.sub(r"byoyomi\s+\d+", f"byoyomi {_byo_safe}", patched_line)
                 _dlog(f"_parse_go_clock: byoyomi {byoyomi_val} -> {_byo_safe} (Move_Overhead={_move_overhead_ms}ms)")
@@ -22302,11 +22306,12 @@ def sv_parse_sfen_file(text: str):
                 _flog(f"[ignored] sv_parse_sfen_file: {_e!r}")
         mvs = []
         _terminal = None
+
+        _result_tok = None
         if " moves " in ln:
             ln, tail = ln.split(" moves ", 1)
             mvs = tail.split()
 
-            _result_tok = None
             while mvs and (mvs[-1] in _SFEN_KIFU_REASONS or mvs[-1] in _SFEN_KIFU_RESULTS):
                 _tok = mvs.pop()
                 if _tok in _SFEN_KIFU_RESULTS:
@@ -27271,7 +27276,7 @@ def _bestmove_is_for_board(usi_move: str, board) -> bool:
     if not board.is_legal_lite(usi_move):
         return False
 
-    if "*" in usi_move and board.illegal_drop_reason(usi_move) is not None:
+    if board.illegal_drop_reason(usi_move) is not None:
         return False
 
     return True
@@ -31651,7 +31656,10 @@ class ShogiBoard:
                         if pc == ("P" if mover_is_sente else "p"):
                             return "nifu"
 
-                return self._check_evasion_reason(usi_move)
+                _ev = self._check_evasion_reason(usi_move)
+                if _ev is None and base == "P" and self._is_uchifuzume(usi_move):
+                    return "uchifuzume"
+                return _ev
 
             body = usi_move.rstrip("+")
             if len(body) != 4:
@@ -31660,10 +31668,19 @@ class ShogiBoard:
             dest_side = self.piece_side(to_col, to_row)
             if dest_side is not None and dest_side == self.side:
                 return "self_capture"
-            if not usi_move.endswith("+"):
+            fc, fr = self._to_rc(body[0:2])
+            _pc = self.board.get((fc, fr), "")
 
-                fc, fr = self._to_rc(body[0:2])
-                _pc = self.board.get((fc, fr), "")
+            if _pc and not self._attacks_square(fc, fr, _pc, to_col, to_row):
+                return "unreachable"
+            if usi_move.endswith("+"):
+
+                if _pc and (_pc.startswith("+") or _pc.upper() in ("G", "K") or not (
+                        self._in_promotion_zone(self.side, fr)
+                        or self._in_promotion_zone(self.side, to_row))):
+                    return "bad_promotion"
+            else:
+
                 if _pc and not _pc.startswith("+") and _dead_end_piece(
                         _pc.upper(), to_row, mover_is_sente):
                     return "dead_end"
@@ -31683,6 +31700,40 @@ class ShogiBoard:
             return None
         except Exception:
             return None
+
+    def _is_uchifuzume(self, usi_move: str) -> bool:
+        nb = self._light_clone()
+        nb.apply_usi(usi_move)
+        dfd = nb.side
+        if not nb._is_king_attacked(dfd):
+            return False
+        kp = nb._king_pos(dfd)
+        if kp is None:
+            return False
+        kc, kr = kp
+        tc, tr = self._to_rc(usi_move.split("*", 1)[1])
+        dfd_upper = (dfd == "b")
+
+        def _sq(c, r):
+            return f"{c}{chr(ord('a') + r - 1)}"
+
+        def _escapes(mv):
+            t = nb._light_clone()
+            t.apply_usi(mv)
+            return not t._is_king_attacked(dfd)
+
+        for dc in (-1, 0, 1):
+            for dr in (-1, 0, 1):
+                c, r = kc + dc, kr + dr
+                if (dc or dr) and 1 <= c <= 9 and 1 <= r <= 9:
+                    pc = nb.board.get((c, r))
+                    if (pc is None or pc[-1].isupper() != dfd_upper) and _escapes(_sq(kc, kr) + _sq(c, r)):
+                        return False
+        for (c, r), pc in list(nb.board.items()):
+            if (pc[-1].isupper() == dfd_upper and pc.lstrip("+").upper() != "K"
+                    and nb._attacks_square(c, r, pc, tc, tr) and _escapes(_sq(c, r) + _sq(tc, tr))):
+                return False
+        return True
 
     def move_belongs_to_side(self, usi_move: str) -> bool:
         if not usi_move:
@@ -32027,11 +32078,12 @@ class ShogiBoard:
 
     def perpetual_checker(self, unknown=None, flags=None):
         hist = self._history
-        flags = self._hist_check_flags() if flags is None else flags
-        if flags is None or len(flags) != len(hist) - 1 or len(hist) < 2:
-            return unknown
-        if not self.is_sennichite():
+
+        if len(hist) < 2 or not self.is_sennichite():
             return None
+        flags = self._hist_check_flags() if flags is None else flags
+        if flags is None or len(flags) != len(hist) - 1:
+            return unknown
         verdict, parity = _sprt_sennichite_verdict_core(hist, flags)
         if verdict != "perpetual":
             return None
