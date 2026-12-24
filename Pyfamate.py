@@ -3950,8 +3950,8 @@ _CONFIG_DEFAULTS = {
 
     "Denryusen_Host":          "160.16.80.27",
     "Denryusen_Port":          4081,
-    "Denryusen_ID":            "pyfamate",
-    "Denryusen_Password":      "syfamate",
+    "Denryusen_ID":            "",
+    "Denryusen_Password":      "",
     "BookDir":                        "book",
 
     _K_BOOKFILE:                       "",
